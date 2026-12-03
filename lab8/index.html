@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="utf-8">
+    <title>Опитування</title>
+    <style>
+    body{
+        font-family:sans-serif;
+        max-width:720px;
+        margin:2rem auto;
+        padding:0 1rem
+    }
+    li{
+        margin:.6rem 0
+    }
+    .err{
+        color:#b00020
+    }
+    .ok{
+        color:#0a7d2c
+    }
+    input,select,button{
+        padding:.35rem;
+        margin:.15rem
+    }
+    .banner{
+        background:#fff3cd;
+        padding:.5rem;
+        border-radius:4px
+    }
+    </style>
+</head>
+<body>
+    <h1>Онлайн-опитування</h1>
+    <p id="banner" class="banner" hidden>ДЕМО-РЕЖИМ ?unsafe=1: текст виводиться через innerHTML (вразливо до XSS)</p>
+
+    <label>Фільтр за типом:
+        <select id="filter">
+            <option value="">усі</option><option>text</option><option>rating</option><option>yesno</option>
+        </select>
+    </label>
+    <p id="msg"></p>
+    <ul id="list"></ul>
+
+    <h2>Додати питання</h2>
+    <form id="addForm">
+        <input name="text" placeholder="Текст питання" maxlength="255" size="40">
+        <select name="type"><option>text</option><option>rating</option><option>yesno</option></select>
+        <button>Додати</button>
+    </form>
+
+    <script>
+        const API = 'api.php?resource=';
+        const UNSAFE = new URLSearchParams(location.search).has('unsafe');
+        if (UNSAFE) document.getElementById('banner').hidden = false;
+
+        let csrf = '';
+        const $ = id => document.getElementById(id);
+        const say = (t, ok) => { $('msg').textContent = t; $('msg').className = ok ? 'ok' : 'err'; };
+
+        async function loadToken() {
+        const r = await fetch(API + 'csrf', {credentials: 'same-origin'});
+        csrf = (await r.json()).data.csrf_token;
+        }
+
+        async function post(resource, body) {
+        const r = await fetch(API + resource, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf},
+            body: JSON.stringify(body),
+        });
+        return {status: r.status, json: await r.json()};
+        }
+
+        function answerControl(q, li) {
+        let input;
+        if (q.type === 'rating') {
+            input = Object.assign(document.createElement('input'), {type: 'number', min: 1, max: 5});
+        } else if (q.type === 'yesno') {
+            input = document.createElement('select');
+            for (const v of ['yes', 'no']) input.add(new Option(v, v));
+        } else {
+            input = Object.assign(document.createElement('input'), {type: 'text', maxLength: 1000});
+        }
+        const btn = document.createElement('button');
+        btn.textContent = 'Відповісти';
+        btn.onclick = async () => {
+            const {status, json} = await post('answers', {question_id: q.id, answer_text: String(input.value)});
+            say(json.success ? 'Відповідь збережено' : json.error + ' (' + status + ')', json.success);
+        };
+        li.append(' ', input, btn);
+        }
+
+        async function loadList() {
+        const t = $('filter').value;
+        const r = await fetch(API + 'questions' + (t ? '&type=' + encodeURIComponent(t) : ''));
+        const j = await r.json();
+        const list = $('list');
+        list.replaceChildren();
+        if (!j.success) { say(j.error, false); return; }
+        for (const q of j.data) {
+            const li = document.createElement('li');
+            if (UNSAFE) {
+            li.innerHTML = q.text + ' [' + q.type + ']';
+            } else {
+            li.textContent = q.text + ' [' + q.type + ']';
+            }
+            answerControl(q, li);
+            list.append(li);
+        }
+        }
+
+        $('filter').onchange = loadList;
+        $('addForm').onsubmit = async e => {
+        e.preventDefault();
+        const f = new FormData(e.target);
+        const {status, json} = await post('questions', {text: f.get('text'), type: f.get('type')});
+        say(json.success ? 'Питання додано' : json.error + ' (' + status + ')', json.success);
+        if (json.success) { e.target.reset(); loadList(); }
+        };
+
+        loadToken().then(loadList);
+    </script>
+</body>
+</html>
